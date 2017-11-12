@@ -41,6 +41,7 @@ extern crate pretty_assertions;
 
 mod bytes;
 pub mod block;
+pub mod contract;
 pub mod hash;
 pub mod parachain;
 pub mod uint;
