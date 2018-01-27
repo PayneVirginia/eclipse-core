@@ -16,11 +16,9 @@
 
 //! Support code for the runtime.
 
-pub mod primitives;
-pub mod function;
-pub mod proposal;
 pub mod environment;
 pub mod storable;
+pub mod hashable;
 
 #[cfg(feature = "with-std")]
 pub mod statichex;
