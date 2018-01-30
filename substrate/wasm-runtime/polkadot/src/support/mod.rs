@@ -16,13 +16,19 @@
 
 //! Support code for the runtime.
 
-pub mod primitives;
-pub mod function;
-pub mod environment;
-pub mod storable;
-
-#[cfg(test)]
-pub mod statichex;
-#[cfg(test)]
+mod environment;
+pub mod storage;
+mod hashable;
+#[cfg(feature = "with-std")]
+mod statichex;
 #[macro_use]
-pub mod testing;
+#[cfg(feature = "with-std")]
+mod testing;
+
+pub use self::environment::with_env;
+pub use self::storage::StorageVec;
+pub use self::hashable::Hashable;
+#[cfg(feature = "with-std")]
+pub use self::statichex::{StaticHexConversion, StaticHexInto};
+#[cfg(feature = "with-std")]
+pub use self::testing::{AsBytesRef, HexDisplay, TestExternalities, one, two};
