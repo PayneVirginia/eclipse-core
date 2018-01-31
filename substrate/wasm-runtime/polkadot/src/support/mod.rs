@@ -28,7 +28,9 @@ mod testing;
 pub use self::environment::with_env;
 pub use self::storage::StorageVec;
 pub use self::hashable::Hashable;
+
 #[cfg(feature = "std")]
 pub use self::statichex::{StaticHexConversion, StaticHexInto};
+
 #[cfg(feature = "std")]
-pub use self::testing::{AsBytesRef, HexDisplay, TestExternalities, one, two};
+pub use self::testing::{AsBytesRef, HexDisplay, one, two};
