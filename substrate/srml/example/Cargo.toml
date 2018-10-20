@@ -20,15 +20,15 @@ srml-balances = { path = "../balances", default-features = false }
 [features]
 default = ["std"]
 std = [
-	"sr-std/std",
-	"sr-io/std",
-	"srml-support/std",
-	"sr-primitives/std",
-	"srml-balances/std",
 	"serde/std",
 	"serde_derive",
 	"parity-codec/std",
 	"parity-codec-derive/std",
+	"sr-std/std",
+	"sr-io/std",
+	"sr-primitives/std",
 	"substrate-primitives/std",
+	"srml-support/std",
 	"srml-system/std",
+	"srml-balances/std",
 ]
