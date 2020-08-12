@@ -22,7 +22,7 @@
   "properties": {
     "ss58Format": 0,
     "tokenDecimals": 12,
-    "tokenSymbol": "DOT"
+    "tokenSymbol": "DOT (old)"
   },
   "forkBlocks": null,
   "badBlocks": null,
