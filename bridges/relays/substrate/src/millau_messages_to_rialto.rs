@@ -16,7 +16,7 @@
 
 //! Millau-to-Rialto messages sync entrypoint.
 
-use crate::messages_lane::SubstrateMessageLane;
+use crate::messages_lane::{SubstrateMessageLane, SubstrateMessageLaneToSubstrate};
 use crate::messages_source::SubstrateMessagesSource;
 use crate::messages_target::SubstrateMessagesTarget;
 use crate::{MillauClient, RialtoClient};
@@ -24,50 +24,16 @@ use crate::{MillauClient, RialtoClient};
 use async_trait::async_trait;
 use bp_message_lane::{LaneId, MessageNonce};
 use bp_runtime::{MILLAU_BRIDGE_INSTANCE, RIALTO_BRIDGE_INSTANCE};
-use frame_support::weights::Weight;
 use messages_relay::message_lane::MessageLane;
 use relay_millau_client::{HeaderId as MillauHeaderId, Millau, SigningParams as MillauSigningParams};
 use relay_rialto_client::{HeaderId as RialtoHeaderId, Rialto, SigningParams as RialtoSigningParams};
-use relay_substrate_client::{BlockNumberOf, Error as SubstrateError, HashOf, TransactionSignScheme};
+use relay_substrate_client::{Chain, Error as SubstrateError, TransactionSignScheme};
 use relay_utils::metrics::MetricsParams;
 use sp_core::Pair;
-use sp_trie::StorageProof;
 use std::{ops::RangeInclusive, time::Duration};
 
-/// Millau -> Rialto messages proof:
-///
-/// - cumulative dispatch-weight of messages in the batch;
-/// - proof that we'll actually submit to the Rialto node.
-type FromMillauMessagesProof = (
-	Weight,
-	(HashOf<Millau>, StorageProof, LaneId, MessageNonce, MessageNonce),
-);
-/// Rialto -> Millau messages receiving proof.
-type FromRialtoMessagesReceivingProof = (HashOf<Rialto>, StorageProof, LaneId);
-
-/// Millau-to-Rialto messages pipeline.
-#[derive(Debug, Clone)]
-struct MillauMessagesToRialto {
-	millau_client: MillauClient,
-	millau_sign: MillauSigningParams,
-	rialto_client: RialtoClient,
-	rialto_sign: RialtoSigningParams,
-	relayer_id: bp_millau::AccountId,
-}
-
-impl MessageLane for MillauMessagesToRialto {
-	const SOURCE_NAME: &'static str = "Millau";
-	const TARGET_NAME: &'static str = "Rialto";
-
-	type MessagesProof = FromMillauMessagesProof;
-	type MessagesReceivingProof = FromRialtoMessagesReceivingProof;
-
-	type SourceHeaderNumber = BlockNumberOf<Millau>;
-	type SourceHeaderHash = HashOf<Millau>;
-
-	type TargetHeaderNumber = BlockNumberOf<Rialto>;
-	type TargetHeaderHash = HashOf<Rialto>;
-}
+/// Millau-to-Rialto message lane.
+type MillauMessagesToRialto = SubstrateMessageLaneToSubstrate<Millau, MillauSigningParams, Rialto, RialtoSigningParams>;
 
 #[async_trait]
 impl SubstrateMessageLane for MillauMessagesToRialto {
@@ -90,12 +56,12 @@ impl SubstrateMessageLane for MillauMessagesToRialto {
 	async fn make_messages_receiving_proof_transaction(
 		&self,
 		_generated_at_block: RialtoHeaderId,
-		proof: FromRialtoMessagesReceivingProof,
+		proof: <Self as MessageLane>::MessagesReceivingProof,
 	) -> Result<Self::SourceSignedTransaction, SubstrateError> {
-		let account_id = self.millau_sign.signer.public().as_array_ref().clone().into();
-		let nonce = self.millau_client.next_account_index(account_id).await?;
+		let account_id = self.source_sign.signer.public().as_array_ref().clone().into();
+		let nonce = self.source_client.next_account_index(account_id).await?;
 		let call = millau_runtime::MessageLaneCall::receive_messages_delivery_proof(proof).into();
-		let transaction = Millau::sign_transaction(&self.millau_client, &self.millau_sign.signer, nonce, call);
+		let transaction = Millau::sign_transaction(&self.source_client, &self.source_sign.signer, nonce, call);
 		Ok(transaction)
 	}
 
@@ -103,15 +69,18 @@ impl SubstrateMessageLane for MillauMessagesToRialto {
 		&self,
 		_generated_at_header: MillauHeaderId,
 		_nonces: RangeInclusive<MessageNonce>,
-		proof: FromMillauMessagesProof,
+		proof: <Self as MessageLane>::MessagesProof,
 	) -> Result<Self::TargetSignedTransaction, SubstrateError> {
 		let (dispatch_weight, proof) = proof;
-		let account_id = self.rialto_sign.signer.public().as_array_ref().clone().into();
-		let nonce = self.rialto_client.next_account_index(account_id).await?;
-		let call =
-			rialto_runtime::MessageLaneCall::receive_messages_proof(self.relayer_id.clone(), proof, dispatch_weight)
-				.into();
-		let transaction = Rialto::sign_transaction(&self.rialto_client, &self.rialto_sign.signer, nonce, call);
+		let account_id = self.target_sign.signer.public().as_array_ref().clone().into();
+		let nonce = self.target_client.next_account_index(account_id).await?;
+		let call = rialto_runtime::MessageLaneCall::receive_messages_proof(
+			self.relayer_id_at_source.clone(),
+			proof,
+			dispatch_weight,
+		)
+		.into();
+		let transaction = Rialto::sign_transaction(&self.target_client, &self.target_sign.signer, nonce, call);
 		Ok(transaction)
 	}
 }
@@ -131,25 +100,23 @@ pub fn run(
 	lane_id: LaneId,
 	metrics_params: Option<MetricsParams>,
 ) {
-	let millau_tick = Duration::from_secs(5);
-	let rialto_tick = Duration::from_secs(5);
 	let reconnect_delay = Duration::from_secs(10);
 	let stall_timeout = Duration::from_secs(5 * 60);
-	let relayer_id = millau_sign.signer.public().as_array_ref().clone().into();
+	let relayer_id_at_millau = millau_sign.signer.public().as_array_ref().clone().into();
 
 	let lane = MillauMessagesToRialto {
-		millau_client: millau_client.clone(),
-		millau_sign,
-		rialto_client: rialto_client.clone(),
-		rialto_sign,
-		relayer_id,
+		source_client: millau_client.clone(),
+		source_sign: millau_sign,
+		target_client: rialto_client.clone(),
+		target_sign: rialto_sign,
+		relayer_id_at_source: relayer_id_at_millau,
 	};
 
 	messages_relay::message_lane_loop::run(
 		messages_relay::message_lane_loop::Params {
 			lane: lane_id,
-			source_tick: millau_tick,
-			target_tick: rialto_tick,
+			source_tick: Millau::AVERAGE_BLOCK_INTERVAL,
+			target_tick: Rialto::AVERAGE_BLOCK_INTERVAL,
 			reconnect_delay,
 			stall_timeout,
 			delivery_params: messages_relay::message_lane_loop::MessageDeliveryParams {
