@@ -20,6 +20,7 @@
 
 use relay_utils::initialize::initialize_logger;
 
+mod chains;
 mod cli;
 mod finality_pipeline;
 mod finality_target;
@@ -28,8 +29,6 @@ mod messages_lane;
 mod messages_source;
 mod messages_target;
 mod on_demand_headers;
-
-mod rialto_millau;
 
 fn main() {
 	initialize_logger(false);
