@@ -25,6 +25,11 @@
 ///     Call::BridgeWestendGrandpa => WestendGrandpaInstance,
 /// }
 /// ```
+///
+/// The goal of this extension is to avoid "mining" transactions that provide
+/// outdated bridged chain headers. Without that extension, even honest relayers
+/// may lose their funds if there are multiple relays running and submitting the
+/// same information.
 #[macro_export]
 macro_rules! declare_bridge_reject_obsolete_grandpa_header {
 	($runtime:ident, $($call:path => $instance:ty),*) => {
